@@ -17,7 +17,11 @@ function makeFetchErrorMsg(isMulti, idx) {
 }
 
 export async function GET(req) {
+  const urls = req.nextUrl.searchParams.getAll('url').filter(Boolean);
   const query = Object.fromEntries(req.nextUrl.searchParams);
+  if (urls.length > 1) {
+    query.url = urls;
+  }
 
   const fail = (error, code = 500) =>
     NextResponse.json(
@@ -25,40 +29,44 @@ export async function GET(req) {
       { status: code, headers: CORS_HEADERS },
     );
 
-  const { url, jq: filter, debug } = query;
+  const { jq: filter, debug } = query;
 
   const missingParams = [];
-  if (!url) {
+  if (urls.length === 0) {
     missingParams.push('url');
   }
   if (missingParams.length > 0) {
     return fail(`missing query parameters: [${missingParams.join(', ')}]`, 400);
   }
 
-  const urls = Array.isArray(url) ? url : [url];
   const isMulti = urls.length > 1;
 
   let texts;
   try {
     const fetched = await Promise.all(urls.map((u) => fetch(u)));
 
-    fetched.forEach((f, idx) => {
+    for (let idx = 0; idx < fetched.length; idx++) {
+      const f = fetched[idx];
       if (f.status < 200 || f.status >= 400) {
         return fail(makeFetchErrorMsg(isMulti, idx));
       }
-    });
+    }
 
     texts = await Promise.all(fetched.map((f) => f.text()));
   } catch {
     return fail(makeFetchErrorMsg(isMulti));
   }
 
-  function maybeParse(text, idx) {
+  const inputJsons = [];
+  for (let idx = 0; idx < texts.length; idx++) {
+    const text = texts[idx];
     try {
       try {
-        return JSON.parse(text);
+        inputJsons.push(JSON.parse(text));
       } catch {
-        return Papa.parse(text, { header: true, skipEmptyLines: true }).data;
+        inputJsons.push(
+          Papa.parse(text, { header: true, skipEmptyLines: true }).data,
+        );
       }
     } catch {
       return fail(
@@ -68,9 +76,6 @@ export async function GET(req) {
       );
     }
   }
-
-  let inputJsons;
-  inputJsons = texts.map(maybeParse);
 
   let output;
   try {
